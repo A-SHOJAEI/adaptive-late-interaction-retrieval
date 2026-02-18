@@ -1,0 +1,95 @@
+project:
+  name: adaptive-late-interaction-retrieval
+  seed: 42
+  deterministic: true
+  device: auto
+  artifacts_dir: artifacts
+
+data:
+  mode: msmarco_dev_subset
+  raw_dir: data/raw
+  processed_dir: data/processed
+  timeout_seconds: 600
+  force_download: false
+  max_triples: 100000
+  urls:
+    - https://msmarco.z22.web.core.windows.net/msmarcoranking/collection.tar.gz
+    - https://msmarco.z22.web.core.windows.net/msmarcoranking/queries.tar.gz
+    - https://msmarco.z22.web.core.windows.net/msmarcoranking/qrels.dev.tsv
+    - https://msmarco.z22.web.core.windows.net/msmarcoranking/triples.train.small.tar.gz
+  num_eval_distractors: 50000
+  dev_subset:
+    num_queries: 1000
+
+training:
+  global:
+    checkpoint_dir: artifacts/checkpoints
+    epochs: 2
+    batch_size: 32
+    lr: 2.0e-5
+    weight_decay: 0.01
+    grad_clip: 1.0
+    max_length: 160
+    teacher_max_length: 256
+    mixed_precision: true
+    hard_negative_refresh_epochs: 1
+    hard_negative_pool_size: 30000
+  experiments:
+    - name: bi_encoder_baseline
+      enabled: true
+      model_type: bi_encoder
+      encoder_name: sentence-transformers/all-MiniLM-L6-v2
+      use_distillation: false
+      negative_strategy: triples
+      description: "Standard bi-encoder dense retriever (single-vector CLS pooling) trained on MS MARCO triples."
+    - name: late_interaction_main
+      enabled: true
+      model_type: late_interaction
+      encoder_name: sentence-transformers/all-MiniLM-L6-v2
+      use_distillation: true
+      teacher_model_name: cross-encoder/ms-marco-MiniLM-L-6-v2
+      allow_teacher_fallback: true
+      distillation_temperature: 1.0
+      distillation_weight: 0.5
+      negative_strategy: adaptive
+      description: "Late-interaction (ColBERT-style MaxSim) with adaptive hard negatives and cross-encoder distillation."
+    - name: ablation_remove_distillation
+      enabled: true
+      model_type: late_interaction
+      encoder_name: sentence-transformers/all-MiniLM-L6-v2
+      use_distillation: false
+      negative_strategy: adaptive
+      description: "Late-interaction without distillation (contrastive loss only)."
+    - name: ablation_static_bm25_negatives
+      enabled: false
+      model_type: late_interaction
+      encoder_name: sentence-transformers/all-MiniLM-L6-v2
+      use_distillation: true
+      teacher_model_name: cross-encoder/ms-marco-MiniLM-L-6-v2
+      allow_teacher_fallback: true
+      distillation_temperature: 1.0
+      distillation_weight: 0.5
+      negative_strategy: static_bm25
+      description: "Late-interaction with static BM25 negatives instead of adaptive mining."
+    - name: ablation_cls_pooling
+      enabled: false
+      model_type: bi_encoder
+      encoder_name: sentence-transformers/all-MiniLM-L6-v2
+      use_distillation: true
+      teacher_model_name: cross-encoder/ms-marco-MiniLM-L-6-v2
+      allow_teacher_fallback: true
+      distillation_temperature: 1.0
+      distillation_weight: 0.5
+      negative_strategy: adaptive
+      description: "Bi-encoder (CLS pooling) with distillation and adaptive negatives."
+
+evaluation:
+  top_k: 1000
+  rerank_candidates: 1000
+  batch_size: 64
+  neural_experiments:
+    - bi_encoder_baseline
+    - late_interaction_main
+    - ablation_remove_distillation
+  output_results_path: artifacts/results.json
+  output_report_path: artifacts/report.md
